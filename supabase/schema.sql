@@ -188,3 +188,52 @@ create policy "Organization order lines update" on order_lines
   for update using (exists (select 1 from public.orders where orders.id = order_lines.order_id and orders.organization_id = public.user_organization_id())) with check (exists (select 1 from public.orders where orders.id = order_lines.order_id and orders.organization_id = public.user_organization_id()));
 create policy "Organization order lines delete" on order_lines
   for delete using (exists (select 1 from public.orders where orders.id = order_lines.order_id and orders.organization_id = public.user_organization_id()));
+
+create or replace function public.record_stock_movement(
+  p_item_id uuid,
+  p_movement_type text,
+  p_quantity numeric,
+  p_note text default null
+)
+returns numeric
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_org_id uuid;
+  v_quantity numeric;
+  v_new_quantity numeric;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  if p_movement_type not in ('in', 'out') then raise exception 'Invalid movement type'; end if;
+  if p_quantity is null or p_quantity <= 0 then raise exception 'Movement quantity must be greater than zero'; end if;
+
+  v_org_id := public.user_organization_id();
+
+  select quantity into v_quantity
+  from public.items
+  where id = p_item_id and organization_id = v_org_id
+  for update;
+
+  if not found then raise exception 'Item not found'; end if;
+
+  if p_movement_type = 'in' then
+    v_new_quantity := v_quantity + p_quantity;
+  else
+    v_new_quantity := v_quantity - p_quantity;
+    if v_new_quantity < 0 then raise exception 'Insufficient stock'; end if;
+  end if;
+
+  update public.items set quantity = v_new_quantity
+  where id = p_item_id and organization_id = v_org_id;
+
+  insert into public.stock_movements (item_id, organization_id, movement_type, quantity, note)
+  values (p_item_id, v_org_id, p_movement_type, p_quantity, nullif(trim(p_note), ''));
+
+  return v_new_quantity;
+end;
+$$;
+
+revoke all on function public.record_stock_movement(uuid, text, numeric, text) from public;
+grant execute on function public.record_stock_movement(uuid, text, numeric, text) to authenticated;
