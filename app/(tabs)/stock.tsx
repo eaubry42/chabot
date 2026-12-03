@@ -111,10 +111,15 @@ export default function StockScreen() {
   }, [organization, session]);
 
   const loadCategories = useCallback(async () => {
+    if (!organization) {
+      setCategories([]);
+      return;
+    }
+
     const { data, error } = await supabase
       .from('categories')
       .select('id, name')
-      .eq('organization_id', organization?.id)
+      .eq('organization_id', organization.id)
       .order('name', { ascending: true });
 
     if (error) setError(error.message);
@@ -122,10 +127,15 @@ export default function StockScreen() {
   }, [organization]);
 
   const loadSuppliers = useCallback(async () => {
+    if (!organization) {
+      setSuppliers([]);
+      return;
+    }
+
     const { data, error } = await supabase
       .from('suppliers')
       .select('id, name')
-      .eq('organization_id', organization?.id)
+      .eq('organization_id', organization.id)
       .order('name', { ascending: true });
 
     if (error) setError(error.message);

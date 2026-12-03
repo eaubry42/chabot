@@ -46,13 +46,43 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      let ensuredOrganizationId: string | null = null;
+
       try {
-        await supabase.rpc('ensure_current_profile');
+        const { data, error } = await supabase.rpc('ensure_current_profile');
+        if (!error && typeof data === 'string') ensuredOrganizationId = data;
       } catch {
         // The migration can be applied after a previous app session.
       }
 
-      const { data: profileData } = await supabase
+      if (!mounted) return;
+
+      if (ensuredOrganizationId) {
+        const fallbackFullName = typeof nextSession.user.user_metadata?.full_name === 'string'
+          ? nextSession.user.user_metadata.full_name
+          : null;
+        const organizationName = typeof nextSession.user.user_metadata?.organization_name === 'string'
+          ? nextSession.user.user_metadata.organization_name
+          : 'Mon établissement';
+
+        setProfile({
+          id: nextSession.user.id,
+          organization_id: ensuredOrganizationId,
+          full_name: fallbackFullName,
+          role: 'admin',
+        });
+
+        if (mounted) {
+          setOrganization({
+            id: ensuredOrganizationId,
+            name: organizationName,
+            owner_id: nextSession.user.id,
+          });
+        }
+        return;
+      }
+
+      const { data: profileData, error: profileError } = await supabase
         .from('profiles')
         .select('id, organization_id, full_name, role')
         .eq('id', nextSession.user.id)
@@ -60,17 +90,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (!mounted) return;
 
-      const nextProfile = profileData as Profile | null;
+      const nextProfile = profileError
+        ? {
+            id: nextSession.user.id,
+            organization_id: ensuredOrganizationId,
+            full_name: typeof nextSession.user.user_metadata?.full_name === 'string'
+              ? nextSession.user.user_metadata.full_name
+              : null,
+            role: 'admin' as const,
+          }
+        : profileData as Profile | null;
+
       setProfile(nextProfile);
 
-      if (nextProfile?.organization_id) {
-        const { data: organizationData } = await supabase
-          .from('organizations')
-          .select('id, name, owner_id')
-          .eq('id', nextProfile.organization_id)
-          .maybeSingle();
+      const organizationId = nextProfile?.organization_id ?? ensuredOrganizationId;
 
-        if (mounted) setOrganization(organizationData as Organization | null);
+      if (organizationId) {
+        const organizationName = typeof nextSession.user.user_metadata?.organization_name === 'string'
+          ? nextSession.user.user_metadata.organization_name
+          : 'Mon établissement';
+
+        if (mounted) {
+          setOrganization({
+            id: organizationId,
+            name: organizationName,
+            owner_id: nextSession.user.id,
+          });
+        }
       } else {
         setOrganization(null);
       }
