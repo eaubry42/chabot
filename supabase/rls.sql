@@ -49,6 +49,51 @@ create trigger on_auth_user_created
 after insert on auth.users
 for each row execute procedure public.handle_new_user();
 
+-- Backfill existing users created before this migration.
+do $$
+declare
+  auth_user record;
+  organization_id uuid;
+begin
+  for auth_user in
+    select id, raw_user_meta_data
+    from auth.users
+  loop
+    select p.organization_id into organization_id
+    from public.profiles p
+    where p.id = auth_user.id;
+
+    if organization_id is null then
+      select o.id into organization_id
+      from public.organizations o
+      where o.owner_id = auth_user.id
+      order by o.created_at asc
+      limit 1;
+
+      if organization_id is null then
+        insert into public.organizations (name, owner_id)
+        values (
+          coalesce(nullif(auth_user.raw_user_meta_data->>'organization_name', ''), 'Mon établissement'),
+          auth_user.id
+        )
+        returning id into organization_id;
+      end if;
+
+      insert into public.profiles (id, organization_id, full_name, role)
+      values (
+        auth_user.id,
+        organization_id,
+        nullif(auth_user.raw_user_meta_data->>'full_name', ''),
+        'admin'
+      )
+      on conflict (id) do update
+        set organization_id = excluded.organization_id,
+            full_name = coalesce(profiles.full_name, excluded.full_name);
+    end if;
+  end loop;
+end;
+$$;
+
 create or replace function public.ensure_current_profile()
 returns uuid
 language plpgsql
