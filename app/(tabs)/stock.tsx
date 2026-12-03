@@ -4,6 +4,7 @@ import { ActivityIndicator, Alert, Modal, Pressable, RefreshControl, ScrollView,
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/auth';
+import { useFocusEffect } from 'expo-router';
 
 type StockItem = {
   id: string;
@@ -172,6 +173,15 @@ export default function StockScreen() {
     return () => clearTimeout(timer);
   }, [loadCategories, loadItems, loadMovements, loadSuppliers]);
 
+  useFocusEffect(
+    useCallback(() => {
+      void loadItems();
+      void loadCategories();
+      void loadSuppliers();
+      void loadMovements();
+    }, [loadCategories, loadItems, loadMovements, loadSuppliers])
+  );
+
   const toNumber = (value: number | string) =>
     typeof value === 'number' ? value : Number(value) || 0;
 
@@ -185,6 +195,8 @@ export default function StockScreen() {
   });
 
   const openAdd = () => {
+    void loadCategories();
+    void loadSuppliers();
     setEditingId(null);
     setFormData(EMPTY_FORM);
     setFormVisible(true);

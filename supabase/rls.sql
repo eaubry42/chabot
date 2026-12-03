@@ -141,6 +141,22 @@ $$;
 revoke all on function public.ensure_current_profile() from public;
 grant execute on function public.ensure_current_profile() to authenticated;
 
+revoke all on function public.user_organization_id() from public;
+grant execute on function public.user_organization_id() to authenticated;
+
+-- Permissions REST explicites pour les utilisateurs authentifiés.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on table
+  public.categories,
+  public.suppliers,
+  public.items,
+  public.stock_movements,
+  public.orders,
+  public.order_lines,
+  public.organizations,
+  public.profiles
+  to authenticated;
+
 create or replace function public.user_organization_id()
 returns uuid
 language sql
@@ -148,9 +164,16 @@ security definer
 set search_path = public
 stable
 as $$
-  select organization_id
-  from public.profiles
-  where id = auth.uid();
+  select coalesce(
+    (select p.organization_id
+     from public.profiles p
+     where p.id = auth.uid()),
+    (select o.id
+     from public.organizations o
+     where o.owner_id = auth.uid()
+     order by o.created_at asc
+     limit 1)
+  );
 $$;
 
 revoke all on function public.user_organization_id() from public;
@@ -185,6 +208,12 @@ create policy "StockFlow own profile select" on public.profiles
   for select using (id = auth.uid());
 create policy "StockFlow own profile update" on public.profiles
   for update using (id = auth.uid()) with check (id = auth.uid());
+
+create policy "StockFlow organization profile select" on public.profiles
+  for select using (
+    id = auth.uid()
+    or organization_id = public.user_organization_id()
+  );
 
 create policy "StockFlow categories" on public.categories
   for all using (organization_id = public.user_organization_id())

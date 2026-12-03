@@ -129,7 +129,7 @@ create policy "Organization admins can update their organization" on organizatio
   for update using (owner_id = auth.uid()) with check (owner_id = auth.uid());
 
 create policy "Users can read their profile" on profiles
-  for select using (id = auth.uid());
+  for select using (id = auth.uid() or organization_id = public.user_organization_id());
 
 create policy "Users can update their profile" on profiles
   for update using (id = auth.uid()) with check (id = auth.uid());
