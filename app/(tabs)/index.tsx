@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { ScrollView, StyleSheet, Text, View, useWindowDimensions, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useAuth } from '../../lib/auth';
 
 const stats = [
   { label: 'Valeur du stock', value: '24 580 €', change: '+12 %', icon: 'wallet-outline', color: '#176B87' },
@@ -16,6 +17,15 @@ const alerts = [
 ];
 
 export default function Dashboard() {
+  const { profile, user } = useAuth();
+  const initials = profile?.full_name
+    ?.split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0])
+    .join('')
+    .toUpperCase() ?? user?.email?.slice(0, 2).toUpperCase() ?? 'US';
+  const displayName = profile?.full_name?.trim().split(' ')[0] || user?.email?.split('@')[0] || 'Utilisateur';
   const { width } = useWindowDimensions();
   const isWide = width >= 900;
 
@@ -25,10 +35,10 @@ export default function Dashboard() {
         <View style={styles.header}>
           <View>
             <Text style={styles.eyebrow}>Mardi 3 décembre</Text>
-            <Text style={styles.title}>Bonjour, Amélie</Text>
+            <Text style={styles.title}>Bonjour, {displayName}</Text>
           </View>
           <Pressable style={styles.avatar} accessibilityLabel="Ouvrir le profil">
-            <Text style={styles.avatarText}>AM</Text>
+            <Text style={styles.avatarText}>{initials}</Text>
           </Pressable>
         </View>
 

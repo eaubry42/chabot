@@ -22,7 +22,7 @@ const sections = [
 
 export default function SettingsScreen() {
   const { width } = useWindowDimensions();
-  const { signOut } = useAuth();
+  const { signOut, profile, organization, user } = useAuth();
   const [signingOut, setSigningOut] = useState(false);
   const isWide = width >= 900;
 
@@ -35,10 +35,19 @@ export default function SettingsScreen() {
     }
   };
 
+  const displaySections = sections.map((section) => ({
+    ...section,
+    items: section.items.map((item) => {
+      if (item.label === 'Établissement') return { ...item, value: organization?.name ?? 'Non configuré' };
+      if (item.label === 'Profil') return { ...item, value: profile?.full_name ?? user?.email ?? 'Utilisateur' };
+      return item;
+    }),
+  }));
+
   return (
     <SafeAreaView style={styles.safe}><ScrollView contentContainerStyle={[styles.container, isWide && styles.containerWide]}>
       <Text style={styles.title}>Paramètres</Text>
-      {sections.map((section) => <View key={section.title} style={styles.section}><Text style={styles.sectionTitle}>{section.title}</Text><View style={styles.panel}>{section.items.map((item, index) => (
+      {displaySections.map((section) => <View key={section.title} style={styles.section}><Text style={styles.sectionTitle}>{section.title}</Text><View style={styles.panel}>{section.items.map((item, index) => (
         <Pressable key={item.label} style={[styles.row, index === section.items.length - 1 && styles.lastRow]}><View style={styles.rowIcon}><Ionicons name={item.icon as any} size={19} color="#176B87" /></View><Text style={styles.label}>{item.label}</Text><Text style={styles.value}>{item.value}</Text><Ionicons name="chevron-forward" size={18} color="#98A2B3" /></Pressable>
       ))}</View></View>)}
       <Pressable disabled={signingOut} onPress={logout} style={styles.logout}>{signingOut ? <ActivityIndicator color="#C74646" /> : <><Ionicons name="log-out-outline" size={18} color="#C74646" /><Text style={styles.logoutText}>Se déconnecter</Text></>}</Pressable>

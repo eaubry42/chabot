@@ -1,0 +1,177 @@
+-- Migration RLS and organization linkage for StockFlow
+
+alter table public.categories enable row level security;
+alter table public.suppliers enable row level security;
+alter table public.items enable row level security;
+alter table public.stock_movements enable row level security;
+alter table public.orders enable row level security;
+alter table public.order_lines enable row level security;
+alter table public.organizations enable row level security;
+alter table public.profiles enable row level security;
+
+alter table public.categories add column if not exists organization_id uuid references public.organizations(id) on delete cascade;
+alter table public.suppliers add column if not exists organization_id uuid references public.organizations(id) on delete cascade;
+alter table public.items add column if not exists organization_id uuid references public.organizations(id) on delete cascade;
+alter table public.stock_movements add column if not exists organization_id uuid references public.organizations(id) on delete cascade;
+alter table public.orders add column if not exists organization_id uuid references public.organizations(id) on delete cascade;
+
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  organization_id uuid;
+  organization_name text;
+  full_name text;
+begin
+  organization_name := coalesce(nullif(NEW.raw_user_meta_data->>'organization_name', ''), 'Mon établissement');
+  full_name := nullif(NEW.raw_user_meta_data->>'full_name', '');
+
+  insert into public.organizations (name, owner_id)
+  values (organization_name, NEW.id)
+  returning id into organization_id;
+
+  insert into public.profiles (id, organization_id, full_name, role)
+  values (NEW.id, organization_id, full_name, 'admin')
+  on conflict (id) do update
+    set organization_id = excluded.organization_id,
+        full_name = coalesce(profiles.full_name, excluded.full_name),
+        role = coalesce(profiles.role, excluded.role);
+
+  return NEW;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+after insert on auth.users
+for each row execute procedure public.handle_new_user();
+
+create or replace function public.ensure_current_profile()
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  current_user_id uuid := auth.uid();
+  organization_id uuid;
+  organization_name text;
+  full_name text;
+begin
+  if current_user_id is null then
+    raise exception 'Authentication required';
+  end if;
+
+  select p.organization_id into organization_id
+  from public.profiles p
+  where p.id = current_user_id;
+
+  if organization_id is not null then
+    return organization_id;
+  end if;
+
+  select coalesce(nullif(u.raw_user_meta_data->>'organization_name', ''), 'Mon établissement'),
+         nullif(u.raw_user_meta_data->>'full_name', '')
+  into organization_name, full_name
+  from auth.users u
+  where u.id = current_user_id;
+
+  insert into public.organizations (name, owner_id)
+  values (organization_name, current_user_id)
+  returning id into organization_id;
+
+  insert into public.profiles (id, organization_id, full_name, role)
+  values (current_user_id, organization_id, full_name, 'admin')
+  on conflict (id) do update
+    set organization_id = excluded.organization_id,
+        full_name = coalesce(profiles.full_name, excluded.full_name);
+
+  return organization_id;
+end;
+$$;
+
+revoke all on function public.ensure_current_profile() from public;
+grant execute on function public.ensure_current_profile() to authenticated;
+
+create or replace function public.user_organization_id()
+returns uuid
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select organization_id
+  from public.profiles
+  where id = auth.uid();
+$$;
+
+revoke all on function public.user_organization_id() from public;
+grant execute on function public.user_organization_id() to authenticated;
+
+-- Drop known policies before recreating them so this file can be executed again.
+do $$
+declare
+  policy_record record;
+begin
+  for policy_record in
+    select tablename, policyname
+    from pg_policies
+    where schemaname = 'public'
+      and (
+        policyname like 'StockFlow %'
+        or policyname like 'Organization %'
+        or policyname like 'Users can %'
+      )
+  loop
+    execute format('drop policy %I on public.%I', policy_record.policyname, policy_record.tablename);
+  end loop;
+end;
+$$;
+
+create policy "StockFlow organization select" on public.organizations
+  for select using (id = public.user_organization_id() or owner_id = auth.uid());
+create policy "StockFlow organization update" on public.organizations
+  for update using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+
+create policy "StockFlow own profile select" on public.profiles
+  for select using (id = auth.uid());
+create policy "StockFlow own profile update" on public.profiles
+  for update using (id = auth.uid()) with check (id = auth.uid());
+
+create policy "StockFlow categories" on public.categories
+  for all using (organization_id = public.user_organization_id())
+  with check (organization_id = public.user_organization_id());
+create policy "StockFlow suppliers" on public.suppliers
+  for all using (organization_id = public.user_organization_id())
+  with check (organization_id = public.user_organization_id());
+create policy "StockFlow items" on public.items
+  for all using (organization_id = public.user_organization_id())
+  with check (organization_id = public.user_organization_id());
+create policy "StockFlow stock movements" on public.stock_movements
+  for all using (organization_id = public.user_organization_id())
+  with check (organization_id = public.user_organization_id());
+create policy "StockFlow orders" on public.orders
+  for all using (organization_id = public.user_organization_id())
+  with check (organization_id = public.user_organization_id());
+
+create policy "StockFlow order lines" on public.order_lines
+  for all
+  using (
+    exists (
+      select 1
+      from public.orders
+      where orders.id = order_lines.order_id
+        and orders.organization_id = public.user_organization_id()
+    )
+  )
+  with check (
+    exists (
+      select 1
+      from public.orders
+      where orders.id = order_lines.order_id
+        and orders.organization_id = public.user_organization_id()
+    )
+  );

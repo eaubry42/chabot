@@ -53,8 +53,10 @@ Dans Supabase :
 2. Cliquez sur **New query**.
 3. Copiez le contenu du fichier `supabase/schema.sql`.
 4. Exécutez la requête avec **Run**.
+5. Dans une nouvelle requête, copiez ensuite le contenu de `supabase/rls.sql`.
+6. Exécutez aussi cette migration avec **Run**.
 
-Ce script crée notamment :
+Le script principal crée notamment :
 
 - les catégories, fournisseurs, articles et mouvements de stock ;
 - les commandes et lignes de commande ;
