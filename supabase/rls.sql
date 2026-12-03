@@ -295,3 +295,11 @@ $$;
 
 revoke all on function public.record_stock_movement(uuid, text, numeric, text) from public;
 grant execute on function public.record_stock_movement(uuid, text, numeric, text) to authenticated;
+
+alter table public.orders add column if not exists organization_id uuid references public.organizations(id) on delete cascade;
+
+alter table public.categories drop constraint if exists categories_name_key;
+create unique index if not exists categories_org_name_unique
+  on public.categories (organization_id, name);
+create unique index if not exists suppliers_org_name_unique
+  on public.suppliers (organization_id, name);
