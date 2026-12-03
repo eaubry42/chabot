@@ -1,6 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useAuth } from '../../lib/auth';
 
 const sections = [
   { title: 'Organisation', items: [
@@ -20,14 +22,26 @@ const sections = [
 
 export default function SettingsScreen() {
   const { width } = useWindowDimensions();
+  const { signOut } = useAuth();
+  const [signingOut, setSigningOut] = useState(false);
   const isWide = width >= 900;
+
+  const logout = async () => {
+    setSigningOut(true);
+    try {
+      await signOut();
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
   return (
     <SafeAreaView style={styles.safe}><ScrollView contentContainerStyle={[styles.container, isWide && styles.containerWide]}>
       <Text style={styles.title}>Paramètres</Text>
       {sections.map((section) => <View key={section.title} style={styles.section}><Text style={styles.sectionTitle}>{section.title}</Text><View style={styles.panel}>{section.items.map((item, index) => (
         <Pressable key={item.label} style={[styles.row, index === section.items.length - 1 && styles.lastRow]}><View style={styles.rowIcon}><Ionicons name={item.icon as any} size={19} color="#176B87" /></View><Text style={styles.label}>{item.label}</Text><Text style={styles.value}>{item.value}</Text><Ionicons name="chevron-forward" size={18} color="#98A2B3" /></Pressable>
       ))}</View></View>)}
-      <Pressable style={styles.logout}><Ionicons name="log-out-outline" size={18} color="#C74646" /><Text style={styles.logoutText}>Se déconnecter</Text></Pressable>
+      <Pressable disabled={signingOut} onPress={logout} style={styles.logout}>{signingOut ? <ActivityIndicator color="#C74646" /> : <><Ionicons name="log-out-outline" size={18} color="#C74646" /><Text style={styles.logoutText}>Se déconnecter</Text></>}</Pressable>
     </ScrollView></SafeAreaView>
   );
 }

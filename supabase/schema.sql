@@ -50,9 +50,141 @@ create table if not exists order_lines (
   created_at timestamptz not null default now()
 );
 
+-- Organisations and user profiles
+create table if not exists organizations (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  owner_id uuid not null references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  organization_id uuid references organizations(id) on delete set null,
+  full_name text,
+  role text not null default 'member' check (role in ('admin', 'member')),
+  created_at timestamptz not null default now()
+);
+
 alter table categories enable row level security;
 alter table suppliers enable row level security;
 alter table items enable row level security;
 alter table stock_movements enable row level security;
 alter table orders enable row level security;
 alter table order_lines enable row level security;
+alter table organizations enable row level security;
+alter table profiles enable row level security;
+
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer set search_path = public
+as $$
+declare
+  organization_id uuid;
+  organization_name text;
+  full_name text;
+begin
+  organization_name := coalesce(nullif(NEW.raw_user_meta_data->>'organization_name', ''), 'Mon établissement');
+  full_name := nullif(NEW.raw_user_meta_data->>'full_name', '');
+
+  insert into public.organizations (name, owner_id)
+  values (organization_name, NEW.id)
+  returning id into organization_id;
+
+  insert into public.profiles (id, organization_id, full_name, role)
+  values (NEW.id, organization_id, full_name, 'admin');
+
+  return NEW;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+after insert on auth.users
+for each row execute procedure public.handle_new_user();
+
+create or replace function public.user_organization_id()
+returns uuid
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select organization_id from public.profiles where id = auth.uid();
+$$;
+
+-- Link every business table to an organization.
+alter table categories add column if not exists organization_id uuid references organizations(id) on delete cascade;
+alter table suppliers add column if not exists organization_id uuid references organizations(id) on delete cascade;
+alter table items add column if not exists organization_id uuid references organizations(id) on delete cascade;
+alter table stock_movements add column if not exists organization_id uuid references organizations(id) on delete cascade;
+alter table orders add column if not exists organization_id uuid references organizations(id) on delete cascade;
+
+-- Profile and organization policies
+create policy "Users can read their organization" on organizations
+  for select using (id = public.user_organization_id() or owner_id = auth.uid());
+
+create policy "Organization admins can update their organization" on organizations
+  for update using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+
+create policy "Users can read their profile" on profiles
+  for select using (id = auth.uid());
+
+create policy "Users can update their profile" on profiles
+  for update using (id = auth.uid()) with check (id = auth.uid());
+
+-- Business table policies
+create policy "Organization categories select" on categories
+  for select using (organization_id = public.user_organization_id());
+create policy "Organization categories insert" on categories
+  for insert with check (organization_id = public.user_organization_id());
+create policy "Organization categories update" on categories
+  for update using (organization_id = public.user_organization_id()) with check (organization_id = public.user_organization_id());
+create policy "Organization categories delete" on categories
+  for delete using (organization_id = public.user_organization_id());
+
+create policy "Organization suppliers select" on suppliers
+  for select using (organization_id = public.user_organization_id());
+create policy "Organization suppliers insert" on suppliers
+  for insert with check (organization_id = public.user_organization_id());
+create policy "Organization suppliers update" on suppliers
+  for update using (organization_id = public.user_organization_id()) with check (organization_id = public.user_organization_id());
+create policy "Organization suppliers delete" on suppliers
+  for delete using (organization_id = public.user_organization_id());
+
+create policy "Organization items select" on items
+  for select using (organization_id = public.user_organization_id());
+create policy "Organization items insert" on items
+  for insert with check (organization_id = public.user_organization_id());
+create policy "Organization items update" on items
+  for update using (organization_id = public.user_organization_id()) with check (organization_id = public.user_organization_id());
+create policy "Organization items delete" on items
+  for delete using (organization_id = public.user_organization_id());
+
+create policy "Organization stock movements select" on stock_movements
+  for select using (organization_id = public.user_organization_id());
+create policy "Organization stock movements insert" on stock_movements
+  for insert with check (organization_id = public.user_organization_id());
+create policy "Organization stock movements update" on stock_movements
+  for update using (organization_id = public.user_organization_id()) with check (organization_id = public.user_organization_id());
+create policy "Organization stock movements delete" on stock_movements
+  for delete using (organization_id = public.user_organization_id());
+
+create policy "Organization orders select" on orders
+  for select using (organization_id = public.user_organization_id());
+create policy "Organization orders insert" on orders
+  for insert with check (organization_id = public.user_organization_id());
+create policy "Organization orders update" on orders
+  for update using (organization_id = public.user_organization_id()) with check (organization_id = public.user_organization_id());
+create policy "Organization orders delete" on orders
+  for delete using (organization_id = public.user_organization_id());
+
+create policy "Organization order lines select" on order_lines
+  for select using (exists (select 1 from public.orders where orders.id = order_lines.order_id and orders.organization_id = public.user_organization_id()));
+create policy "Organization order lines insert" on order_lines
+  for insert with check (exists (select 1 from public.orders where orders.id = order_lines.order_id and orders.organization_id = public.user_organization_id()));
+create policy "Organization order lines update" on order_lines
+  for update using (exists (select 1 from public.orders where orders.id = order_lines.order_id and orders.organization_id = public.user_organization_id())) with check (exists (select 1 from public.orders where orders.id = order_lines.order_id and orders.organization_id = public.user_organization_id()));
+create policy "Organization order lines delete" on order_lines
+  for delete using (exists (select 1 from public.orders where orders.id = order_lines.order_id and orders.organization_id = public.user_organization_id()));
