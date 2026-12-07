@@ -36,7 +36,9 @@ create table if not exists stock_movements (
 create table if not exists orders (
   id uuid primary key default gen_random_uuid(),
   supplier_id uuid not null references suppliers(id),
-  status text not null default 'draft' check (status in ('draft', 'sent', 'received', 'cancelled')),
+  status text not null default 'draft' check (status in ('draft', 'approved', 'sent', 'received', 'cancelled')),
+  approved_at timestamptz,
+  approved_at timestamptz,
   sent_at timestamptz,
   received_at timestamptz,
   created_at timestamptz not null default now()

@@ -326,9 +326,189 @@ revoke all on function public.record_stock_movement(uuid, text, numeric, text) f
 grant execute on function public.record_stock_movement(uuid, text, numeric, text) to authenticated;
 
 alter table public.orders add column if not exists organization_id uuid references public.organizations(id) on delete cascade;
+alter table public.orders add column if not exists approved_at timestamptz;
+update public.orders o
+set organization_id = s.organization_id
+from public.suppliers s
+where o.supplier_id = s.id
+  and o.organization_id is null
+  and s.organization_id is not null;
+alter table public.orders drop constraint if exists orders_status_check;
+alter table public.orders
+  add constraint orders_status_check
+  check (status in ('draft', 'approved', 'sent', 'received', 'cancelled'));
 
 alter table public.categories drop constraint if exists categories_name_key;
 create unique index if not exists categories_org_name_unique
   on public.categories (organization_id, name);
 create unique index if not exists suppliers_org_name_unique
   on public.suppliers (organization_id, name);
+
+create or replace function public.create_order(
+  p_supplier_id uuid,
+  p_lines jsonb
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_org_id uuid := public.user_organization_id();
+  v_order_id uuid;
+  v_line jsonb;
+  v_item_id uuid;
+  v_quantity numeric;
+begin
+  if auth.uid() is null or v_org_id is null then
+    raise exception 'Authentication and organization are required';
+  end if;
+
+  if not exists (
+    select 1
+    from public.suppliers
+    where id = p_supplier_id
+      and organization_id = v_org_id
+  ) then
+    raise exception 'Supplier not found';
+  end if;
+
+  if p_lines is null or jsonb_typeof(p_lines) <> 'array' or jsonb_array_length(p_lines) = 0 then
+    raise exception 'An order must contain at least one item';
+  end if;
+
+  insert into public.orders (supplier_id, organization_id, status)
+  values (p_supplier_id, v_org_id, 'draft')
+  returning id into v_order_id;
+
+  for v_line in select value from jsonb_array_elements(p_lines)
+  loop
+    if jsonb_typeof(v_line) <> 'object' then
+      raise exception 'Invalid order line';
+    end if;
+
+    v_item_id := (v_line->>'item_id')::uuid;
+    v_quantity := (v_line->>'quantity')::numeric;
+
+    if v_quantity is null or v_quantity <= 0 then
+      raise exception 'Order quantities must be greater than zero';
+    end if;
+
+    if not exists (
+      select 1
+      from public.items
+      where id = v_item_id
+        and organization_id = v_org_id
+        and (supplier_id = p_supplier_id or supplier_id is null)
+    ) then
+      raise exception 'An item does not belong to this supplier';
+    end if;
+
+    insert into public.order_lines (order_id, item_id, quantity)
+    values (v_order_id, v_item_id, v_quantity);
+  end loop;
+
+  return v_order_id;
+end;
+$$;
+
+revoke all on function public.create_order(uuid, jsonb) from public;
+grant execute on function public.create_order(uuid, jsonb) to authenticated;
+
+create or replace function public.update_order_status(
+  p_order_id uuid,
+  p_status text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_org_id uuid := public.user_organization_id();
+  v_current_status text;
+  v_line record;
+  v_line_count integer;
+  v_valid_line_count integer;
+begin
+  if auth.uid() is null or v_org_id is null then
+    raise exception 'Authentication and organization are required';
+  end if;
+
+  select status into v_current_status
+  from public.orders
+  where id = p_order_id
+    and organization_id = v_org_id
+  for update;
+
+  if not found then
+    raise exception 'Order not found';
+  end if;
+
+  if not (
+    (v_current_status = 'draft' and p_status in ('approved', 'cancelled'))
+    or (v_current_status = 'approved' and p_status in ('sent', 'cancelled'))
+    or (v_current_status = 'sent' and p_status in ('received', 'cancelled'))
+  ) then
+    raise exception 'Invalid order status transition';
+  end if;
+
+  if p_status = 'received' then
+    select count(*) into v_line_count
+    from public.order_lines
+    where order_id = p_order_id;
+
+    select count(*) into v_valid_line_count
+    from public.order_lines ol
+    join public.items i
+      on i.id = ol.item_id
+      and i.organization_id = v_org_id
+    where ol.order_id = p_order_id
+      and ol.quantity > 0;
+
+    if v_line_count = 0 or v_valid_line_count <> v_line_count then
+      raise exception 'Order contains missing or invalid items';
+    end if;
+
+    for v_line in
+      select ol.item_id, ol.quantity
+      from public.order_lines ol
+      join public.items i
+        on i.id = ol.item_id
+        and i.organization_id = v_org_id
+      where ol.order_id = p_order_id
+      for update of i
+    loop
+      update public.items
+      set quantity = quantity + v_line.quantity
+      where id = v_line.item_id
+        and organization_id = v_org_id;
+
+      insert into public.stock_movements (
+        item_id,
+        organization_id,
+        movement_type,
+        quantity,
+        note
+      ) values (
+        v_line.item_id,
+        v_org_id,
+        'in',
+        v_line.quantity,
+        'Réception de la commande ' || left(p_order_id::text, 8)
+      );
+    end loop;
+  end if;
+
+  update public.orders
+  set status = p_status,
+      approved_at = case when p_status = 'approved' then now() else approved_at end,
+      sent_at = case when p_status = 'sent' then now() else sent_at end,
+      received_at = case when p_status = 'received' then now() else received_at end
+  where id = p_order_id
+    and organization_id = v_org_id;
+end;
+$$;
+
+revoke all on function public.update_order_status(uuid, text) from public;
+grant execute on function public.update_order_status(uuid, text) to authenticated;

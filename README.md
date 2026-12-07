@@ -64,7 +64,11 @@ Le script principal crée notamment :
 - les politiques RLS isolant les données par établissement ;
 - le trigger de création automatique du profil lors d’une inscription.
 
-> Important : le script contient des instructions `create policy`. Avant de le réexécuter sur une base déjà initialisée, supprimez les politiques existantes ou adaptez le script afin d’éviter les doublons.
+L’espace Commandes permet de créer une commande à valider, de la valider avant son envoi au fournisseur, puis de la marquer comme envoyée et réceptionnée. Les commandes reçues ou annulées restent consultables dans l’historique. La réception ajoute automatiquement les quantités commandées au stock et crée les mouvements correspondants.
+
+Après une mise à jour de l’application, exécutez de nouveau `supabase/rls.sql` dans le SQL Editor Supabase pour ajouter les nouveaux statuts et fonctions de commandes. Les commandes existantes associées à un fournisseur seront rattachées à son établissement lors de cette migration.
+
+> Important : `schema.sql` est le script d’initialisation. Pour une base déjà initialisée, ne le réexécutez pas ; appliquez les évolutions avec `rls.sql`, qui recrée ses politiques connues.
 
 ## 5. Activer l’inscription par email
 
